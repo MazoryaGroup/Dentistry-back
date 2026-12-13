@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ClientResource\RelationManagers;
 
+use App\Helpers\JalaliHelper;
 use App\Models\Booking;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -37,9 +38,19 @@ class BookingsRelationManager extends RelationManager
                     ->label('شماره رزرو')
                     ->sortable(),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Jalali Booking Date
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('booking_date')
                     ->label('تاریخ رزرو')
-                    ->date('Y/m/d')
+                    ->formatStateUsing(
+                        fn ($state): string => $state
+                            ? JalaliHelper::date($state, 'Y/m/d')
+                            : '-'
+                    )
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('start_time')
@@ -47,6 +58,12 @@ class BookingsRelationManager extends RelationManager
 
                 Tables\Columns\TextColumn::make('end_time')
                     ->label('پایان'),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Booking Services
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('services_list')
                     ->label('خدمات')
@@ -60,6 +77,12 @@ class BookingsRelationManager extends RelationManager
                     })
                     ->wrap(),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Staff
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('staff_list')
                     ->label('پرسنل')
                     ->state(function (Booking $record): string {
@@ -72,6 +95,12 @@ class BookingsRelationManager extends RelationManager
                             ->implode('، ') ?: '-';
                     })
                     ->wrap(),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Booking Status
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('status')
                     ->label('وضعیت رزرو')
@@ -97,6 +126,12 @@ class BookingsRelationManager extends RelationManager
                             default => 'gray',
                         }
                     ),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Financial Information
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('total_amount')
                     ->label('مبلغ نهایی')

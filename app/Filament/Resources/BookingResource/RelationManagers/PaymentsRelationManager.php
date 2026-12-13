@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\BookingResource\RelationManagers;
 
+use App\Filament\Resources\BookingResource;
 use App\Helpers\JalaliHelper;
 use App\Models\Booking;
 use App\Models\Payment;
@@ -10,12 +11,14 @@ use App\Services\PaymentService;
 use App\Services\PosPaymentService;
 use App\Services\SmsService;
 use App\Services\ZarinPalService;
+use Ariaieboy\FilamentJalaliDatetimepicker\Forms\Components\JalaliDateTimePicker;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\HtmlString;
 use RuntimeException;
 use Throwable;
@@ -51,6 +54,84 @@ class PaymentsRelationManager extends RelationManager
             && $booking->status !== 'cancelled'
             && app(PaymentService::class)
                 ->getBookingRemainingAmount($booking) > 0;
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Bank transfer form helpers and access control
+    |--------------------------------------------------------------------------
+    |
+    | Reuse the edit permission of the parent BookingResource. If the clinic
+    | requires a separate financial-approval role, apply that permission here.
+    */
+    protected function canManageBankTransfers(): bool
+    {
+        return BookingResource::canEdit($this->booking());
+    }
+
+    protected function canRegisterBankTransfer(): bool
+    {
+        if (!$this->canManageBankTransfers() || !$this->canSettle()) {
+            return false;
+        }
+
+        return !Payment::query()
+            ->where('booking_id', $this->booking()->id)
+            ->where('payment_method', 'bank_transfer')
+            ->where('status', 'pending')
+            ->exists();
+    }
+
+    protected function canRecordDeposit(): bool
+    {
+        $booking = $this->booking()->fresh();
+
+        return $booking !== null
+            && !in_array($booking->status, ['cancelled', 'completed'], true)
+            && (float) $booking->deposit_amount > 0
+            && $this->remainingAmount() >= (float) $booking->deposit_amount
+            && !Payment::query()
+                ->where('booking_id', $booking->id)
+                ->where('type', 'deposit')
+                ->where('status', 'paid')
+                ->exists();
+    }
+
+    protected function bankTransferTypes(): array
+    {
+        $types = ['remaining' => 'واریز بابت مانده حساب'];
+
+        if ($this->canRecordDeposit()) {
+            $types = ['deposit' => 'واریز بیعانه'] + $types;
+        }
+
+        return $types;
+    }
+
+    protected function suggestedBankTransferAmount(?string $type): float
+    {
+        if ($type === 'deposit' && $this->canRecordDeposit()) {
+            return (float) $this->booking()->deposit_amount;
+        }
+
+        return $this->remainingAmount();
+    }
+
+    protected function canReviewBankTransfer(Payment $payment): bool
+    {
+        return $this->canManageBankTransfers()
+            && (int) $payment->booking_id === (int) $this->booking()->id
+            && $payment->payment_method === 'bank_transfer'
+            && $payment->status === 'pending';
+    }
+
+    protected function canAccessBankReceipt(Payment $payment): bool
+    {
+        return $this->canManageBankTransfers()
+            && (int) $payment->booking_id === (int) $this->booking()->id
+            && $payment->payment_method === 'bank_transfer'
+            && !empty($payment->bank_receipt_path);
     }
 
     /**
@@ -224,7 +305,7 @@ class PaymentsRelationManager extends RelationManager
                         'cash' => 'نقدی',
                         'pos' => 'کارت‌خوان',
                         'online' => 'آنلاین',
-                        'bank_transfer' => 'کارت‌به‌کارت',
+                        'bank_transfer' => 'واریز بانکی',
                         default => $state ?: '-',
                     }),
 
@@ -249,6 +330,22 @@ class PaymentsRelationManager extends RelationManager
                     ->label('شماره پیگیری')
                     ->placeholder('-'),
 
+                Tables\Columns\IconColumn::make('bank_receipt_path')
+                    ->label('فیش بانکی')
+                    ->boolean()
+                    ->state(fn (Payment $record): bool =>
+                        $record->payment_method === 'bank_transfer'
+                        && !empty($record->bank_receipt_path)
+                    ),
+
+                Tables\Columns\TextColumn::make('bank_transferred_at')
+                    ->label('تاریخ واریز بانکی')
+                    ->formatStateUsing(fn ($state) => $state
+                        ? JalaliHelper::dateTime($state, 'Y/m/d H:i')
+                        : '-'
+                    )
+                    ->toggleable(isToggledHiddenByDefault: true),
+
                 Tables\Columns\TextColumn::make('paid_at')
                     ->label('زمان پرداخت')
                     ->formatStateUsing(
@@ -262,6 +359,121 @@ class PaymentsRelationManager extends RelationManager
             ])
 
             ->headerActions([
+
+                /*
+                |--------------------------------------------------------------------------
+                | Bank transfer with private receipt upload
+                |--------------------------------------------------------------------------
+                */
+
+                Tables\Actions\Action::make('registerBankTransfer')
+                    ->label('ثبت واریز بانکی')
+                    ->icon('heroicon-o-building-library')
+                    ->color('primary')
+                    ->visible(fn (): bool => $this->canRegisterBankTransfer())
+                    ->form([
+                        Forms\Components\Placeholder::make('remaining_bank')
+                            ->label('مانده بدهی فعلی')
+                            ->content(fn () =>
+                                number_format($this->remainingAmount()) . ' تومان'
+                            ),
+
+                        Forms\Components\Select::make('type')
+                            ->label('نوع واریز')
+                            ->options(fn (): array => $this->bankTransferTypes())
+                            ->default('remaining')
+                            ->live()
+                            ->afterStateUpdated(function (Forms\Set $set, ?string $state): void {
+                                $set('amount', $this->suggestedBankTransferAmount($state));
+                            })
+                            ->required(),
+
+                        Forms\Components\TextInput::make('amount')
+                            ->label('مبلغ واقعی واریزشده')
+                            ->numeric()
+                            ->minValue(0.01)
+                            ->maxValue(9999999999.99)
+                            ->suffix('تومان')
+                            ->default(fn (): float => $this->remainingAmount())
+                            ->helperText('برای واریز مانده حساب می‌توانید مبلغ کمتر از بدهی را هم ثبت کنید.')
+                            ->required(),
+
+                        Forms\Components\TextInput::make('reference_number')
+                            ->label('شماره پیگیری / ارجاع بانکی')
+                            ->maxLength(255)
+                            ->required(),
+
+                        JalaliDateTimePicker::make('bank_transferred_at')
+                            ->label('تاریخ و ساعت واقعی واریز')
+                            ->displayFormat('Y/m/d H:i')
+                            ->seconds(false)
+                            ->native(false)
+                            ->default(now())
+                            ->required(),
+
+                        Forms\Components\FileUpload::make('bank_receipt_path')
+                            ->label('تصویر یا PDF فیش بانکی')
+                            ->disk('local')
+                            ->directory('bank-receipts')
+                            ->visibility('private')
+                            ->acceptedFileTypes([
+                                'image/jpeg',
+                                'image/png',
+                                'application/pdf',
+                            ])
+                            ->maxSize(5120)
+                            ->previewable(false)
+                            ->openable(false)
+                            ->downloadable(false)
+                            ->helperText('JPG، PNG یا PDF، حداکثر ۵ مگابایت؛ فایل در فضای خصوصی نگهداری می‌شود.')
+                            ->required(),
+
+                        Forms\Components\Textarea::make('bank_transfer_note')
+                            ->label('توضیحات تکمیلی (اختیاری)')
+                            ->rows(3)
+                            ->maxLength(1000),
+                    ])
+                    ->modalHeading('ثبت فیش واریز بانکی')
+                    ->modalDescription(
+                        'فیش ابتدا در انتظار تأیید مالی ذخیره می‌شود و تا تأیید، بدهی بیمار کاهش پیدا نمی‌کند.'
+                    )
+                    ->modalSubmitActionLabel('ثبت فیش برای بررسی')
+                    ->modalWidth('lg')
+                    ->action(function (array $data): void {
+                        try {
+                            abort_unless($this->canRegisterBankTransfer(), 403);
+
+                            $payment = app(PaymentService::class)
+                                ->registerBankTransfer(
+                                    booking: $this->booking(),
+                                    type: (string) $data['type'],
+                                    amount: (float) $data['amount'],
+                                    referenceNumber: trim((string) $data['reference_number']),
+                                    receiptPath: (string) $data['bank_receipt_path'],
+                                    transferredAt: (string) $data['bank_transferred_at'],
+                                    note: isset($data['bank_transfer_note'])
+                                        ? trim((string) $data['bank_transfer_note'])
+                                        : null,
+                                    createdBy: auth()->id()
+                                );
+
+                            Notification::make()
+                                ->title('فیش بانکی ثبت شد')
+                                ->body('پرداخت #' . $payment->id . ' در انتظار بررسی مالی است.')
+                                ->success()
+                                ->send();
+                        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                            throw $e;
+                        } catch (Throwable $e) {
+                            report($e);
+
+                            Notification::make()
+                                ->title('خطا در ثبت واریز بانکی')
+                                ->body($e->getMessage())
+                                ->danger()
+                                ->send();
+                        }
+                    }),
 
                 /*
                 |--------------------------------------------------------------------------
@@ -491,7 +703,7 @@ class PaymentsRelationManager extends RelationManager
                                         'services.zarinpal.callback_url'
                                     ),
                                     description:
-                                    'NIL booking remaining payment #'
+                                    ' booking remaining payment #'
                                     . $booking->id,
                                     email: $client->email,
                                     mobile: $client->phone
@@ -606,6 +818,188 @@ class PaymentsRelationManager extends RelationManager
             ])
 
             ->actions([
+
+                /*
+                |--------------------------------------------------------------------------
+                | Secure download of the privately stored bank receipt
+                |--------------------------------------------------------------------------
+                */
+
+                Tables\Actions\Action::make('downloadBankReceipt')
+                    ->label('دریافت فیش')
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->color('gray')
+                    ->visible(fn (Payment $record): bool =>
+                    $this->canAccessBankReceipt($record)
+                    )
+                    ->action(function (Payment $record) {
+                        abort_unless($this->canAccessBankReceipt($record), 403);
+
+                        $path = (string) $record->bank_receipt_path;
+
+                        if (
+                            !str_starts_with($path, 'bank-receipts/') ||
+                            str_contains($path, '..') ||
+                            str_contains($path, '\\') ||
+                            !Storage::disk('local')->exists($path)
+                        ) {
+                            throw new RuntimeException('فایل فیش بانکی پیدا نشد.');
+                        }
+
+                        $mimeType = (string) Storage::disk('local')->mimeType($path);
+                        $extension = match ($mimeType) {
+                            'image/jpeg' => 'jpg',
+                            'image/png' => 'png',
+                            'application/pdf' => 'pdf',
+                            default => throw new RuntimeException(
+                                'نوع فایل فیش بانکی معتبر نیست.'
+                            ),
+                        };
+
+                        return Storage::disk('local')->download(
+                            $path,
+                            'bank-receipt-' . $record->id . '.' . $extension,
+                            [
+                                'Content-Type' => $mimeType,
+                                'X-Content-Type-Options' => 'nosniff',
+                            ]
+                        );
+                    }),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Verify bank receipt after checking the actual bank transaction
+                |--------------------------------------------------------------------------
+                */
+
+                Tables\Actions\Action::make('verifyBankTransfer')
+                    ->label('تأیید واریز')
+                    ->icon('heroicon-o-check-circle')
+                    ->color('success')
+                    ->visible(fn (Payment $record): bool =>
+                    $this->canReviewBankTransfer($record)
+                    )
+                    ->form([
+                        Forms\Components\Placeholder::make('receipt_amount')
+                            ->label('مبلغ فیش')
+                            ->content(fn (Payment $record): string =>
+                                number_format((float) $record->amount) . ' تومان'
+                            ),
+
+                        Forms\Components\Placeholder::make('receipt_reference')
+                            ->label('شماره پیگیری')
+                            ->content(fn (Payment $record): string =>
+                            (string) $record->reference_number
+                            ),
+
+                        Forms\Components\Checkbox::make('bank_transaction_confirmed')
+                            ->label('واریز واقعی را در حساب بانکی بررسی و تأیید کرده‌ام.')
+                            ->accepted()
+                            ->required(),
+                    ])
+                    ->modalHeading('تأیید نهایی واریز بانکی')
+                    ->modalDescription(
+                        'صرف داشتن فیش کافی نیست. ابتدا رسید را دریافت کنید و شماره پیگیری و مبلغ را با حساب بانک تطبیق دهید.'
+                    )
+                    ->modalSubmitActionLabel('تأیید و ثبت در حسابداری')
+                    ->requiresConfirmation()
+                    ->action(function (Payment $record, array $data): void {
+                        try {
+                            abort_unless($this->canReviewBankTransfer($record), 403);
+
+                            if (empty($data['bank_transaction_confirmed'])) {
+                                throw new RuntimeException(
+                                    'تأیید بررسی واقعی تراکنش بانکی الزامی است.'
+                                );
+                            }
+
+                            $userId = auth()->id();
+
+                            if (!$userId) {
+                                throw new RuntimeException('مدیر وارد سیستم نشده است.');
+                            }
+
+                            $payment = app(PaymentService::class)
+                                ->verifyBankTransfer($record, (int) $userId);
+
+                            Notification::make()
+                                ->title('واریز بانکی تأیید شد')
+                                ->body(
+                                    number_format((float) $payment->amount)
+                                    . ' تومان در حسابداری ثبت شد.'
+                                )
+                                ->success()
+                                ->send();
+                        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                            throw $e;
+                        } catch (Throwable $e) {
+                            report($e);
+
+                            Notification::make()
+                                ->title('خطا در تأیید واریز بانکی')
+                                ->body($e->getMessage())
+                                ->danger()
+                                ->send();
+                        }
+                    }),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Reject a bank transfer (does not affect paid amount)
+                |--------------------------------------------------------------------------
+                */
+
+                Tables\Actions\Action::make('rejectBankTransfer')
+                    ->label('رد فیش')
+                    ->icon('heroicon-o-x-circle')
+                    ->color('danger')
+                    ->visible(fn (Payment $record): bool =>
+                    $this->canReviewBankTransfer($record)
+                    )
+                    ->form([
+                        Forms\Components\Textarea::make('reason')
+                            ->label('دلیل رد فیش')
+                            ->required()
+                            ->maxLength(1000)
+                            ->rows(3),
+                    ])
+                    ->modalHeading('رد کردن فیش بانکی')
+                    ->modalDescription(
+                        'پرداخت به وضعیت ناموفق تغییر می‌کند و هیچ مبلغی به حساب بیمار اضافه نمی‌شود.'
+                    )
+                    ->modalSubmitActionLabel('رد فیش')
+                    ->action(function (Payment $record, array $data): void {
+                        try {
+                            abort_unless($this->canReviewBankTransfer($record), 403);
+
+                            $userId = auth()->id();
+
+                            if (!$userId) {
+                                throw new RuntimeException('مدیر وارد سیستم نشده است.');
+                            }
+
+                            app(PaymentService::class)->rejectBankTransfer(
+                                $record,
+                                (string) $data['reason'],
+                                (int) $userId
+                            );
+
+                            Notification::make()
+                                ->title('فیش بانکی رد شد')
+                                ->success()
+                                ->send();
+                        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                            throw $e;
+                        } catch (Throwable $e) {
+                            report($e);
+
+                            Notification::make()
+                                ->title('خطا در رد فیش بانکی')
+                                ->body($e->getMessage())
+                                ->danger()
+                                ->send();
+                        }
+                    }),
 
                 Tables\Actions\Action::make('refundOverpayment')
                     ->label('ثبت استرداد')

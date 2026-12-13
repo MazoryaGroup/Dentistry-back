@@ -4,6 +4,7 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\ClientResource\Pages;
 use App\Models\Client;
+use App\Helpers\JalaliHelper;
 use App\Models\Address;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -194,7 +195,11 @@ class ClientResource extends Resource
 
                         TextEntry::make('created_at')
                             ->label('تاریخ عضویت')
-                            ->dateTime('Y/m/d H:i'),
+                            ->formatStateUsing(
+                                fn ($state): string => $state
+                                    ? JalaliHelper::dateTime($state, 'Y/m/d H:i')
+                                    : '-'
+                            ),
                     ])
                     ->columns(2),
 

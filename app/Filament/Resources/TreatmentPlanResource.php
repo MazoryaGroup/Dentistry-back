@@ -3,8 +3,11 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\TreatmentPlanResource\Pages;
+use App\Helpers\JalaliHelper;
 use App\Models\Service;
 use App\Models\TreatmentPlan;
+use Ariaieboy\FilamentJalaliDatetimepicker\Forms\Components\JalaliDatePicker;
+use Ariaieboy\FilamentJalaliDatetimepicker\Forms\Components\JalaliDateTimePicker;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Forms\Set;
@@ -56,7 +59,6 @@ class TreatmentPlanResource extends Resource
                         ->preload()
                         ->required(),
 
-
                     Forms\Components\Select::make('staff_id')
                         ->label('پزشک معالج')
                         ->relationship(
@@ -72,7 +74,6 @@ class TreatmentPlanResource extends Resource
                         ->searchable()
                         ->preload()
                         ->required(),
-
 
                     Forms\Components\TextInput::make('title')
                         ->label('عنوان طرح درمان')
@@ -101,12 +102,28 @@ class TreatmentPlanResource extends Resource
                         ->default('draft')
                         ->required(),
 
-                    Forms\Components\DatePicker::make('planned_start_date')
-                        ->label('تاریخ برنامه‌ریزی‌شده شروع درمان'),
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Jalali Planned Start Date
+                    |--------------------------------------------------------------------------
+                    */
 
-                    Forms\Components\DateTimePicker::make('completed_at')
+                    JalaliDatePicker::make('planned_start_date')
+                        ->label('تاریخ برنامه‌ریزی‌شده شروع درمان')
+                        ->displayFormat('Y/m/d')
+                        ->native(false),
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Jalali Treatment Completion Date
+                    |--------------------------------------------------------------------------
+                    */
+
+                    JalaliDateTimePicker::make('completed_at')
                         ->label('تاریخ و ساعت تکمیل درمان')
-                        ->seconds(false),
+                        ->displayFormat('Y/m/d H:i')
+                        ->seconds(false)
+                        ->native(false),
 
                 ])
                 ->columns(2),
@@ -174,15 +191,13 @@ class TreatmentPlanResource extends Resource
                                         }
 
                                         /*
-                                         * Suggest the current price
+                                         * Suggest current service price
                                          * in Toman.
                                          *
-                                         * services.price is already
-                                         * calculated using USD rate.
-                                         *
                                          * Do not change old item prices
-                                         * when the form is merely opened.
+                                         * when the form is opened.
                                          */
+
                                         $set(
                                             'estimated_cost',
                                             (string) $service->price
@@ -238,17 +253,27 @@ class TreatmentPlanResource extends Resource
 
                             /*
                             |--------------------------------------------------------------------------
-                            | Appointment Date
+                            | Jalali Treatment Appointment Date
                             |--------------------------------------------------------------------------
                             */
 
-                            Forms\Components\DateTimePicker::make('started_at')
+                            JalaliDateTimePicker::make('started_at')
                                 ->label('تاریخ و ساعت نوبت درمان')
-                                ->seconds(false),
+                                ->displayFormat('Y/m/d H:i')
+                                ->seconds(false)
+                                ->native(false),
 
-                            Forms\Components\DateTimePicker::make('completed_at')
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Jalali Stage Completion Date
+                            |--------------------------------------------------------------------------
+                            */
+
+                            JalaliDateTimePicker::make('completed_at')
                                 ->label('تاریخ و ساعت تکمیل')
-                                ->seconds(false),
+                                ->displayFormat('Y/m/d H:i')
+                                ->seconds(false)
+                                ->native(false),
 
                         ])
                         ->columns(2)
@@ -319,13 +344,36 @@ class TreatmentPlanResource extends Resource
                     ->label('تعداد مراحل')
                     ->counts('items'),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Jalali Planned Start Date Column
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('planned_start_date')
                     ->label('تاریخ شروع')
-                    ->date('Y-m-d'),
+                    ->formatStateUsing(
+                        fn ($state): string => $state
+                            ? JalaliHelper::date($state, 'Y/m/d')
+                            : '-'
+                    ),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Jalali Created At Column
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('تاریخ ثبت')
-                    ->dateTime('Y-m-d H:i')
+                    ->formatStateUsing(
+                        fn ($state): string => $state
+                            ? JalaliHelper::dateTime(
+                                $state,
+                                'Y/m/d H:i'
+                            )
+                            : '-'
+                    )
                     ->sortable(),
 
             ])

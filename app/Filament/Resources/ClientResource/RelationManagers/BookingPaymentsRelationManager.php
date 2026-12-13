@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ClientResource\RelationManagers;
 
+use App\Helpers\JalaliHelper;
 use App\Models\Payment;
 use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -42,51 +43,72 @@ class BookingPaymentsRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('amount')
                     ->label('مبلغ')
                     ->formatStateUsing(
-                        fn ($state) =>
+                        fn ($state): string =>
                             number_format((float) $state) . ' تومان'
                     )
                     ->sortable(),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Payment Type
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('type')
                     ->label('نوع تراکنش')
                     ->badge()
                     ->formatStateUsing(
-                        fn (?string $state) => match ($state) {
+                        fn (?string $state): string => match ($state) {
                             'deposit' => 'بیعانه',
+                            'remaining' => 'تسویه',
                             'payment' => 'پرداخت',
                             'refund' => 'بازگشت وجه',
                             default => $state ?? '-',
                         }
                     ),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Payment Method
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('payment_method')
                     ->label('روش پرداخت')
                     ->badge()
                     ->formatStateUsing(
-                        fn (?string $state) => match ($state) {
+                        fn (?string $state): string => match ($state) {
                             'online' => 'آنلاین',
                             'pos' => 'کارت‌خوان',
                             'cash' => 'نقدی',
+                            'bank_transfer' => 'واریز بانکی',
                             'card_to_card' => 'کارت به کارت',
+                            'other' => 'سایر',
                             default => $state ?? '-',
                         }
                     ),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Payment Status
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('status')
                     ->label('وضعیت تراکنش')
                     ->badge()
                     ->formatStateUsing(
-                        fn (?string $state) => match ($state) {
+                        fn (?string $state): string => match ($state) {
                             'pending' => 'در انتظار',
                             'success', 'successful', 'completed', 'paid' => 'موفق',
                             'failed' => 'ناموفق',
                             'cancelled' => 'لغوشده',
-                            'refunded' => 'برگشت داده‌شده',
+                            'refunded' => 'بازگشت داده‌شده',
                             default => $state ?? '-',
                         }
                     )
                     ->color(
-                        fn (?string $state) => match ($state) {
+                        fn (?string $state): string => match ($state) {
                             'success', 'successful', 'completed', 'paid' => 'success',
                             'failed', 'cancelled' => 'danger',
                             'pending' => 'warning',
@@ -95,10 +117,22 @@ class BookingPaymentsRelationManager extends RelationManager
                         }
                     ),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Gateway
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('gateway')
                     ->label('درگاه')
                     ->default('-')
                     ->toggleable(),
+
+                /*
+                |--------------------------------------------------------------------------
+                | Reference Number
+                |--------------------------------------------------------------------------
+                */
 
                 Tables\Columns\TextColumn::make('reference_number')
                     ->label('شماره پیگیری')
@@ -117,15 +151,41 @@ class BookingPaymentsRelationManager extends RelationManager
                     ->default('-')
                     ->toggleable(isToggledHiddenByDefault: true),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Jalali Paid At
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('paid_at')
                     ->label('زمان پرداخت')
-                    ->dateTime('Y/m/d H:i')
+                    ->formatStateUsing(
+                        fn ($state): string => $state
+                            ? JalaliHelper::dateTime(
+                                $state,
+                                'Y/m/d H:i'
+                            )
+                            : '-'
+                    )
                     ->placeholder('-')
                     ->sortable(),
 
+                /*
+                |--------------------------------------------------------------------------
+                | Jalali Created At
+                |--------------------------------------------------------------------------
+                */
+
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('تاریخ ثبت')
-                    ->dateTime('Y/m/d H:i')
+                    ->formatStateUsing(
+                        fn ($state): string => $state
+                            ? JalaliHelper::dateTime(
+                                $state,
+                                'Y/m/d H:i'
+                            )
+                            : '-'
+                    )
                     ->sortable()
                     ->toggleable(),
 
