@@ -3,18 +3,22 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\TreatmentPlanResource\Pages;
+use App\Models\Service;
 use App\Models\TreatmentPlan;
 use Filament\Forms;
 use Filament\Forms\Form;
+use Filament\Forms\Set;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class TreatmentPlanResource extends Resource
 {
     protected static ?string $model = TreatmentPlan::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-clipboard-document-list';
+    protected static ?string $navigationIcon =
+        'heroicon-o-clipboard-document-list';
 
     protected static ?string $navigationLabel = 'طرح‌های درمان';
 
@@ -29,6 +33,12 @@ class TreatmentPlanResource extends Resource
     public static function form(Form $form): Form
     {
         return $form->schema([
+
+            /*
+            |--------------------------------------------------------------------------
+            | Treatment Plan Information
+            |--------------------------------------------------------------------------
+            */
 
             Forms\Components\Section::make('اطلاعات طرح درمان')
                 ->schema([
@@ -46,18 +56,23 @@ class TreatmentPlanResource extends Resource
                         ->preload()
                         ->required(),
 
+
                     Forms\Components\Select::make('staff_id')
-                        ->label('پزشک')
+                        ->label('پزشک معالج')
                         ->relationship(
                             name: 'staff',
                             titleAttribute: 'name',
-                            modifyQueryUsing: fn ($query) => $query
-                                ->whereNotNull('name')
-                                ->where('name', '!=', '')
+                            modifyQueryUsing: fn (Builder $query): Builder =>
+                            $query
+                                ->where('staff.role', 'doctor')
+                                ->where('staff.is_active', true)
+                                ->whereNotNull('staff.name')
+                                ->where('staff.name', '!=', '')
                         )
                         ->searchable()
                         ->preload()
                         ->required(),
+
 
                     Forms\Components\TextInput::make('title')
                         ->label('عنوان طرح درمان')
@@ -96,8 +111,18 @@ class TreatmentPlanResource extends Resource
                 ])
                 ->columns(2),
 
+            /*
+            |--------------------------------------------------------------------------
+            | Treatment Plan Items
+            |--------------------------------------------------------------------------
+            */
+
             Forms\Components\Section::make('مراحل درمان')
-                ->description('اقدامات و مراحل موردنیاز برای اجرای این طرح درمان را اضافه کنید.')
+                ->description(
+                    'با انتخاب خدمت، قیمت روز آن به تومان پیشنهاد می‌شود. '
+                    . 'تا پیش از تأیید طرح می‌توانید مبلغ توافق‌شده را تنظیم کنید. '
+                    . 'پس از تأیید طرح، قیمت مراحل باید ثابت باقی بماند.'
+                )
                 ->schema([
 
                     Forms\Components\Repeater::make('items')
@@ -111,6 +136,12 @@ class TreatmentPlanResource extends Resource
                                 ->maxLength(255)
                                 ->columnSpanFull(),
 
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Service Selection
+                            |--------------------------------------------------------------------------
+                            */
+
                             Forms\Components\Select::make('service_id')
                                 ->label('خدمت مرتبط')
                                 ->relationship(
@@ -122,7 +153,42 @@ class TreatmentPlanResource extends Resource
                                 )
                                 ->searchable()
                                 ->preload()
-                                ->nullable(),
+                                ->nullable()
+                                ->live()
+                                ->afterStateUpdated(
+                                    function ($state, Set $set): void {
+
+                                        if (blank($state)) {
+                                            return;
+                                        }
+
+                                        $service = Service::query()
+                                            ->whereKey((int) $state)
+                                            ->first([
+                                                'id',
+                                                'price',
+                                            ]);
+
+                                        if ($service === null) {
+                                            return;
+                                        }
+
+                                        /*
+                                         * Suggest the current price
+                                         * in Toman.
+                                         *
+                                         * services.price is already
+                                         * calculated using USD rate.
+                                         *
+                                         * Do not change old item prices
+                                         * when the form is merely opened.
+                                         */
+                                        $set(
+                                            'estimated_cost',
+                                            (string) $service->price
+                                        );
+                                    }
+                                ),
 
                             Forms\Components\TextInput::make('tooth_number')
                                 ->label('شماره دندان')
@@ -134,12 +200,30 @@ class TreatmentPlanResource extends Resource
                                 ->rows(3)
                                 ->columnSpanFull(),
 
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Treatment Stage Price
+                            |--------------------------------------------------------------------------
+                            */
+
                             Forms\Components\TextInput::make('estimated_cost')
-                                ->label('هزینه تخمینی')
+                                ->label('مبلغ توافقی مرحله (تومان)')
                                 ->numeric()
                                 ->minValue(0)
                                 ->default(0)
-                                ->required(),
+                                ->required()
+                                ->suffix('تومان')
+                                ->helperText(
+                                    'هنگام انتخاب خدمت، قیمت تومانی روز '
+                                    . 'پیشنهاد می‌شود. این مبلغ باید بعد '
+                                    . 'از تأیید طرح درمان ثابت بماند.'
+                                ),
+
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Treatment Stage Status
+                            |--------------------------------------------------------------------------
+                            */
 
                             Forms\Components\Select::make('status')
                                 ->label('وضعیت مرحله درمان')
@@ -152,8 +236,14 @@ class TreatmentPlanResource extends Resource
                                 ->default('pending')
                                 ->required(),
 
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Appointment Date
+                            |--------------------------------------------------------------------------
+                            */
+
                             Forms\Components\DateTimePicker::make('started_at')
-                                ->label('تاریخ و ساعت شروع')
+                                ->label('تاریخ و ساعت نوبت درمان')
                                 ->seconds(false),
 
                             Forms\Components\DateTimePicker::make('completed_at')
@@ -174,6 +264,12 @@ class TreatmentPlanResource extends Resource
 
         ]);
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Table
+    |--------------------------------------------------------------------------
+    */
 
     public static function table(Table $table): Table
     {
@@ -200,20 +296,24 @@ class TreatmentPlanResource extends Resource
                 Tables\Columns\TextColumn::make('status')
                     ->label('وضعیت')
                     ->badge()
-                    ->formatStateUsing(fn (?string $state): string => match ($state) {
-                        'draft' => 'پیش‌نویس',
-                        'active' => 'فعال',
-                        'completed' => 'تکمیل‌شده',
-                        'cancelled' => 'لغوشده',
-                        default => $state ?? 'نامشخص',
-                    })
-                    ->color(fn (string $state): string => match ($state) {
-                        'draft' => 'gray',
-                        'active' => 'info',
-                        'completed' => 'success',
-                        'cancelled' => 'danger',
-                        default => 'gray',
-                    }),
+                    ->formatStateUsing(
+                        fn (?string $state): string => match ($state) {
+                            'draft' => 'پیش‌نویس',
+                            'active' => 'فعال',
+                            'completed' => 'تکمیل‌شده',
+                            'cancelled' => 'لغوشده',
+                            default => $state ?? 'نامشخص',
+                        }
+                    )
+                    ->color(
+                        fn (string $state): string => match ($state) {
+                            'draft' => 'gray',
+                            'active' => 'info',
+                            'completed' => 'success',
+                            'cancelled' => 'danger',
+                            default => 'gray',
+                        }
+                    ),
 
                 Tables\Columns\TextColumn::make('items_count')
                     ->label('تعداد مراحل')
@@ -246,6 +346,12 @@ class TreatmentPlanResource extends Resource
             ])
             ->bulkActions([]);
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Pages
+    |--------------------------------------------------------------------------
+    */
 
     public static function getPages(): array
     {

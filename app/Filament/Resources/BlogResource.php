@@ -76,7 +76,7 @@ class BlogResource extends Resource
                         Forms\Components\Select::make('author_type')
                             ->label('Author')
                             ->options([
-                                'NIL' => 'NIL',
+                                'FarzaneZeinolabdin' => 'Farzanezeinolabdin',
 
                             ])
                             ->live()

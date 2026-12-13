@@ -65,6 +65,14 @@ class BookingService
             }
 
             // Serialize competing bookings.
+            // Prevent exchange-rate updates while this booking
+// is reading and saving service prices.
+            $exchangeRate = DB::table('exchange_rate_settings')
+                ->where('id', 1)
+                ->sharedLock()
+                ->first(['rate_toman']);
+
+// Serialize competing bookings.
             $this->lockClient($clientId);
 
             $this->lockStaff(
@@ -113,6 +121,7 @@ class BookingService
                 $service = Service::query()
                     ->whereKey($serviceId)
                     ->where('is_active', true)
+                    ->sharedLock()
                     ->first();
 
                 $staff = Staff::query()
@@ -149,6 +158,41 @@ class BookingService
                 $duration = (int) $service->duration;
                 $price = (float) $service->price;
                 $deposit = (float) $service->deposit_amount;
+
+                if ($service->pricing_currency === 'USD') {
+
+                    if (
+                        $exchangeRate?->rate_toman === null ||
+                        (float) $exchangeRate->rate_toman <= 0 ||
+                        $service->price_usd === null ||
+                        (float) $service->price_usd < 0
+                    ) {
+                        throw ValidationException::withMessages([
+                            'services' =>
+                                "Dollar pricing is not configured for service {$serviceId}.",
+                        ]);
+                    }
+
+                    $expectedPrice = round(
+                        (float) $service->price_usd *
+                        (float) $exchangeRate->rate_toman,
+                        2
+                    );
+
+                    if (abs($price - $expectedPrice) > 0.01) {
+                        throw ValidationException::withMessages([
+                            'services' =>
+                                "Service {$serviceId} price is not synchronized with the dollar rate.",
+                        ]);
+                    }
+                }
+
+                if ($price < 0 || $deposit < 0) {
+                    throw ValidationException::withMessages([
+                        'services' =>
+                            "Invalid price or deposit for service {$serviceId}.",
+                    ]);
+                }
 
                 if ($duration <= 0) {
                     throw ValidationException::withMessages([

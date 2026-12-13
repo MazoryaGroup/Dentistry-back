@@ -96,18 +96,23 @@ class DentalRecordResource extends Resource
                         )
                         ->required(),
 
+
                     Forms\Components\Select::make('staff_id')
-                        ->label('پزشک')
+                        ->label('پزشک معاینه‌کننده')
                         ->relationship(
                             name: 'staff',
                             titleAttribute: 'name',
-                            modifyQueryUsing: fn (Builder $query) =>
-                            $query->whereNotNull('name')
+                            modifyQueryUsing: fn (Builder $query): Builder =>
+                            $query
+                                ->where('role', 'doctor')
+                                ->where('is_active', true)
+                                ->whereNotNull('name')
                                 ->where('name', '!=', '')
                         )
                         ->searchable()
                         ->preload()
                         ->required(),
+
 
                     Forms\Components\Select::make('treatment_plan_id')
                         ->label('طرح درمان مرتبط')
@@ -208,17 +213,22 @@ class DentalRecordResource extends Resource
                                 ->searchable()
                                 ->preload(),
 
+
                             Forms\Components\Select::make('performed_by_staff_id')
-                                ->label('انجام‌شده توسط')
+                                ->label('پزشک انجام‌دهنده درمان')
                                 ->relationship(
                                     name: 'staff',
                                     titleAttribute: 'name',
-                                    modifyQueryUsing: fn (Builder $query) =>
-                                    $query->whereNotNull('name')
+                                    modifyQueryUsing: fn (Builder $query): Builder =>
+                                    $query
+                                        ->where('role', 'doctor')
+                                        ->where('is_active', true)
+                                        ->whereNotNull('name')
                                         ->where('name', '!=', '')
                                 )
                                 ->searchable()
                                 ->preload(),
+
 
                             Forms\Components\Select::make('tooth_number')
                                 ->label('شماره دندان')

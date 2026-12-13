@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TreatmentPlanItem extends Model
 {
@@ -32,7 +33,9 @@ class TreatmentPlanItem extends Model
         'completed_at' => 'datetime',
     ];
 
-    // Parent Treatment Plan
+    /**
+     * Parent Treatment Plan
+     */
     public function treatmentPlan(): BelongsTo
     {
         return $this->belongsTo(
@@ -41,9 +44,28 @@ class TreatmentPlanItem extends Model
         );
     }
 
-    // Related Service
+    /**
+     * Related Dental Service
+     */
     public function service(): BelongsTo
     {
-        return $this->belongsTo(Service::class, 'service_id');
+        return $this->belongsTo(
+            Service::class,
+            'service_id'
+        );
+    }
+
+    /**
+     * Appointments linked to this treatment step.
+     *
+     * One treatment step may require multiple sessions.
+     */
+    public function bookingServices(): HasMany
+    {
+        return $this->hasMany(
+            BookingService::class,
+            'treatment_plan_item_id',
+            'id'
+        );
     }
 }

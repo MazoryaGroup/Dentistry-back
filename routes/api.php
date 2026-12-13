@@ -21,6 +21,8 @@ use App\Http\Controllers\Api\DiscountCodeController;
 use App\Http\Controllers\Api\TreatmentPlanController;
 use App\Http\Controllers\Api\DentalRecordController;
 use App\Http\Controllers\Api\PatientFinanceController;
+use App\Http\Controllers\Api\HomeHeroController;
+use App\Http\Controllers\Api\DoctorController;
 
 
 /*
@@ -29,6 +31,13 @@ use App\Http\Controllers\Api\PatientFinanceController;
 |--------------------------------------------------------------------------
 */
 
+Route::prefix('home')->group(function () {
+
+    Route::get('/hero', [HomeHeroController::class, 'show']);
+
+    Route::post('/hero', [HomeHeroController::class, 'store']);
+
+});
 Route::prefix('v1')->group(function () {
 
     /*
@@ -217,6 +226,30 @@ Route::prefix('v1')->group(function () {
     Route::get('/staff/{id}', [StaffController::class, 'show']);
     Route::get('/staff/{id}/schedule', [StaffController::class, 'schedule']);
 
+    /*
+|--------------------------------------------------------------------------
+| Doctors - Public
+|--------------------------------------------------------------------------
+*/
+
+    Route::prefix('doctors')->group(function () {
+
+        Route::get('/', [
+            DoctorController::class,
+            'index',
+        ]);
+
+        Route::get('/{id}/schedule', [
+            DoctorController::class,
+            'schedule',
+        ])->whereNumber('id');
+
+        Route::get('/{doctor}', [
+            DoctorController::class,
+            'show',
+        ]);
+
+    });
     /*
     |--------------------------------------------------------------------------
     | Bookings - Client Protected

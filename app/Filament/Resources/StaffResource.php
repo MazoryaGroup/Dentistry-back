@@ -4,20 +4,22 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\StaffResource\Pages;
 use App\Helpers\JalaliHelper;
-use App\Models\Staff;
 use App\Models\Service;
+use App\Models\Staff;
 use Ariaieboy\FilamentJalaliDatetimepicker\Forms\Components\JalaliDatePicker;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class StaffResource extends Resource
 {
     protected static ?string $model = Staff::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-user-group';
+    protected static ?string $navigationIcon =
+        'heroicon-o-user-group';
 
     protected static ?string $navigationLabel = 'پرسنل';
 
@@ -27,21 +29,49 @@ class StaffResource extends Resource
 
     protected static ?string $navigationGroup = 'Dentistry';
 
+    /*
+    |--------------------------------------------------------------------------
+    | Show Only Personnel
+    |--------------------------------------------------------------------------
+    |
+    | Doctors and personnel use the same staff table.
+    | This resource must only manage role = staff.
+    |
+    */
+
+    public static function getEloquentQuery(): Builder
+    {
+        return parent::getEloquentQuery()
+            ->where('role', 'staff');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Form
+    |--------------------------------------------------------------------------
+    */
+
     public static function form(Form $form): Form
     {
         return $form->schema([
 
             /*
             |--------------------------------------------------------------------------
-            | اطلاعات پرسنل
+            | Personnel Information
             |--------------------------------------------------------------------------
             */
 
             Forms\Components\Section::make('اطلاعات پرسنل')
                 ->schema([
 
+                    Forms\Components\Hidden::make('role')
+                        ->default('staff')
+                        ->dehydrateStateUsing(
+                            fn (): string => 'staff'
+                        ),
+
                     Forms\Components\TextInput::make('name')
-                        ->label('نام')
+                        ->label('نام و نام خانوادگی')
                         ->required()
                         ->maxLength(255),
 
@@ -56,7 +86,7 @@ class StaffResource extends Resource
                         ->maxLength(255),
 
                     Forms\Components\TextInput::make('avatar')
-                        ->label('تصویر پروفایل')
+                        ->label('آدرس تصویر پروفایل')
                         ->maxLength(500),
 
                     Forms\Components\Toggle::make('is_active')
@@ -68,34 +98,45 @@ class StaffResource extends Resource
 
             /*
             |--------------------------------------------------------------------------
-            | خدمات
+            | Services
             |--------------------------------------------------------------------------
+            |
+            | Service prices are defined exclusively
+            | in the services table.
+            |
+            | staff_services.price is not edited here.
+            |
             */
 
-            Forms\Components\Section::make('خدمات')
+            Forms\Components\Section::make('خدمات قابل ارائه')
+                ->description(
+                    'قیمت خدمات از بخش مدیریت خدمات تعیین می‌شود و برای همه ارائه‌دهندگان یکسان است.'
+                )
                 ->schema([
 
                     Forms\Components\Repeater::make('staffServices')
+                        ->label('خدمات')
                         ->relationship()
                         ->schema([
 
                             Forms\Components\Select::make('service_id')
                                 ->label('خدمت')
                                 ->options(
-                                    Service::query()
+                                    fn (): array => Service::query()
                                         ->orderBy('id')
                                         ->get()
-                                        ->mapWithKeys(function (Service $service) {
-                                            return [
+                                        ->mapWithKeys(
+                                            fn (Service $service): array => [
                                                 $service->id =>
                                                     $service->name
                                                         ?: 'خدمت شماره ' . $service->id,
-                                            ];
-                                        })
+                                            ]
+                                        )
                                         ->toArray()
                                 )
                                 ->searchable()
                                 ->preload()
+                                ->distinct()
                                 ->required(),
 
                             Forms\Components\TextInput::make('duration')
@@ -104,20 +145,16 @@ class StaffResource extends Resource
                                 ->minValue(1)
                                 ->required(),
 
-                            Forms\Components\TextInput::make('price')
-                                ->label('قیمت')
-                                ->numeric()
-                                ->minValue(0)
-                                ->required(),
-
                             Forms\Components\Toggle::make('is_active')
                                 ->label('فعال')
                                 ->default(true),
 
                         ])
-                        ->columns(4)
+                        ->columns(3)
+                        ->defaultItems(0)
                         ->addActionLabel('افزودن خدمت')
                         ->collapsible()
+                        ->reorderable(false)
                         ->itemLabel(
                             fn (array $state): ?string =>
                             !empty($state['service_id'])
@@ -125,17 +162,19 @@ class StaffResource extends Resource
                                 Service::find(
                                     $state['service_id']
                                 )?->name
-                                ?? 'خدمت شماره '
-                            . $state['service_id']
+                                ?? 'خدمت شماره ' . $state['service_id']
                             )
                                 : null
-                        ),
+                        )
+                        ->columnSpanFull(),
 
-                ]),
+                ])
+                ->collapsible()
+                ->columnSpanFull(),
 
             /*
             |--------------------------------------------------------------------------
-            | برنامه کاری
+            | Work Schedules
             |--------------------------------------------------------------------------
             */
 
@@ -167,6 +206,7 @@ class StaffResource extends Resource
                             Forms\Components\TimePicker::make('end_time')
                                 ->label('پایان')
                                 ->seconds(false)
+                                ->after('start_time')
                                 ->required(),
 
                             Forms\Components\Toggle::make('is_active')
@@ -175,14 +215,17 @@ class StaffResource extends Resource
 
                         ])
                         ->columns(4)
-                        ->addActionLabel('افزودن برنامه')
+                        ->defaultItems(0)
+                        ->addActionLabel('افزودن برنامه کاری')
                         ->collapsible(),
 
-                ]),
+                ])
+                ->collapsible()
+                ->columnSpanFull(),
 
             /*
             |--------------------------------------------------------------------------
-            | استراحت‌ها
+            | Breaks
             |--------------------------------------------------------------------------
             */
 
@@ -214,6 +257,7 @@ class StaffResource extends Resource
                             Forms\Components\TimePicker::make('end_time')
                                 ->label('پایان')
                                 ->seconds(false)
+                                ->after('start_time')
                                 ->required(),
 
                             Forms\Components\Toggle::make('is_active')
@@ -222,14 +266,17 @@ class StaffResource extends Resource
 
                         ])
                         ->columns(4)
+                        ->defaultItems(0)
                         ->addActionLabel('افزودن استراحت')
                         ->collapsible(),
 
-                ]),
+                ])
+                ->collapsible()
+                ->columnSpanFull(),
 
             /*
             |--------------------------------------------------------------------------
-            | مرخصی‌ها
+            | Leaves
             |--------------------------------------------------------------------------
             */
 
@@ -240,14 +287,8 @@ class StaffResource extends Resource
                         ->relationship()
                         ->schema([
 
-                            /*
-                            |----------------------------------------------------------
-                            | تاریخ مرخصی - شمسی
-                            |----------------------------------------------------------
-                            */
-
                             JalaliDatePicker::make('leave_date')
-                                ->label('تاریخ')
+                                ->label('تاریخ مرخصی')
                                 ->displayFormat('Y/m/d')
                                 ->native(false)
                                 ->required(),
@@ -258,10 +299,11 @@ class StaffResource extends Resource
 
                             Forms\Components\TimePicker::make('end_time')
                                 ->label('پایان')
-                                ->seconds(false),
+                                ->seconds(false)
+                                ->after('start_time'),
 
                             Forms\Components\TextInput::make('reason')
-                                ->label('دلیل')
+                                ->label('دلیل مرخصی')
                                 ->maxLength(500),
 
                             Forms\Components\Toggle::make('is_active')
@@ -270,13 +312,22 @@ class StaffResource extends Resource
 
                         ])
                         ->columns(5)
+                        ->defaultItems(0)
                         ->addActionLabel('افزودن مرخصی')
                         ->collapsible(),
 
-                ]),
+                ])
+                ->collapsible()
+                ->columnSpanFull(),
 
         ]);
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Table
+    |--------------------------------------------------------------------------
+    */
 
     public static function table(Table $table): Table
     {
@@ -284,10 +335,11 @@ class StaffResource extends Resource
             ->columns([
 
                 Tables\Columns\TextColumn::make('id')
+                    ->label('شناسه')
                     ->sortable(),
 
                 Tables\Columns\TextColumn::make('name')
-                    ->label('نام')
+                    ->label('نام و نام خانوادگی')
                     ->searchable()
                     ->sortable(),
 
@@ -299,15 +351,13 @@ class StaffResource extends Resource
                     ->label('ایمیل')
                     ->searchable(),
 
+                Tables\Columns\TextColumn::make('staffServices_count')
+                    ->label('تعداد خدمات')
+                    ->counts('staffServices'),
+
                 Tables\Columns\IconColumn::make('is_active')
                     ->label('فعال')
                     ->boolean(),
-
-                /*
-                |--------------------------------------------------------------------------
-                | تاریخ ایجاد - شمسی
-                |--------------------------------------------------------------------------
-                */
 
                 Tables\Columns\TextColumn::make('created_at')
                     ->label('تاریخ ایجاد')
@@ -322,37 +372,50 @@ class StaffResource extends Resource
                     ->sortable(),
 
             ])
-
             ->filters([
 
                 Tables\Filters\TernaryFilter::make('is_active')
-                    ->label('فعال'),
+                    ->label('وضعیت فعال'),
 
             ])
-
             ->actions([
 
-                Tables\Actions\EditAction::make(),
+                Tables\Actions\EditAction::make()
+                    ->label('ویرایش'),
 
-                Tables\Actions\DeleteAction::make(),
+                Tables\Actions\DeleteAction::make()
+                    ->label('حذف'),
 
             ])
-
             ->bulkActions([
 
                 Tables\Actions\BulkActionGroup::make([
 
-                    Tables\Actions\DeleteBulkAction::make(),
+                    Tables\Actions\DeleteBulkAction::make()
+                        ->label('حذف گروهی'),
 
                 ]),
 
-            ]);
+            ])
+            ->defaultSort('id', 'desc');
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Relations
+    |--------------------------------------------------------------------------
+    */
 
     public static function getRelations(): array
     {
         return [];
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Pages
+    |--------------------------------------------------------------------------
+    */
 
     public static function getPages(): array
     {
